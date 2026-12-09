@@ -1,0 +1,34 @@
+
+# Python virtual environment
+.venv/
+venv/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# macOS
+.DS_Store
+
+# VS Code settings
+.vscode/
+.idea/
+
+# Environment variables and secrets
+.env
+.env.*
+.streamlit/secrets.toml
+
+# Log files
+*.log
+
+
+# Development backups and experimental versions
+dashboard_backup*
+dashboard_fixed_tabs.py
+dashboard_data_methodology.py
+
+# Practice scripts
+hello.py
+
+.venv-test/
