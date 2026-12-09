@@ -1,7 +1,7 @@
 import streamlit as st
 import pandas as pd
+import numpy as np
 import matplotlib.pyplot as plt
-
 import altair as alt
 
 from scipy.special import xlogy
@@ -12,38 +12,71 @@ st.set_page_config(
     layout="wide"
 )
 
-# 1. 데이터 불러오기
-returns = pd.read_csv("etf_returns.csv", index_col=0)
+# 1. 데이터 불러오기 및 계산 전 무결성 검증
+# 검증에서 실패한 데이터는 위험지표 계산에 투입하지 않는다.
+required_etfs = ["SPY", "QQQ", "TLT", "GLD", "USO", "UUP"]
 
-# STEP 7-16: Data Quality Check
+try:
+    raw_returns = pd.read_csv("etf_returns.csv", index_col=0)
+except (OSError, ValueError, pd.errors.ParserError) as exc:
+    st.error(f"Cannot read etf_returns.csv: {exc}")
+    st.stop()
 
-# 날짜 인덱스 변환
-returns.index = pd.to_datetime(returns.index)
+missing_etfs = sorted(set(required_etfs) - set(raw_returns.columns))
+extra_etfs = sorted(set(raw_returns.columns) - set(required_etfs))
+if missing_etfs or extra_etfs:
+    st.error(
+        f"ETF column mismatch. Missing: {missing_etfs or 'None'}; "
+        f"Unexpected: {extra_etfs or 'None'}"
+    )
+    st.stop()
 
-# 데이터 품질 점검
+if raw_returns.columns.duplicated().any():
+    st.error("Duplicated ETF column names detected.")
+    st.stop()
+
+try:
+    date_index = pd.to_datetime(raw_returns.index, errors="raise")
+except (TypeError, ValueError) as exc:
+    st.error(f"Invalid date index in etf_returns.csv: {exc}")
+    st.stop()
+
+if date_index.hasnans or date_index.duplicated().any():
+    st.error("Missing or duplicated dates in etf_returns.csv.")
+    st.stop()
+
+if not date_index.is_monotonic_increasing:
+    st.error("ETF return dates must be sorted chronologically.")
+    st.stop()
+
+returns = raw_returns[required_etfs].copy()
+returns.index = date_index
+
+try:
+    returns = returns.apply(pd.to_numeric, errors="raise")
+except (TypeError, ValueError) as exc:
+    st.error(f"Non-numeric ETF returns detected: {exc}")
+    st.stop()
+
 missing_values = int(returns.isna().sum().sum())
+duplicate_dates = int(returns.index.duplicated().sum())
+invalid_values = int((~np.isfinite(returns.to_numpy())).sum())
 
-duplicate_dates = int(
-    returns.index.duplicated().sum()
-)
+if missing_values or invalid_values:
+    st.error(
+        "ETF return data contains missing / NaN / infinite observations. "
+        f"Missing: {missing_values}; Invalid: {invalid_values}. "
+        "Correct the source CSV before running risk calculations."
+    )
+    st.stop()
 
-invalid_values = int(
-    (~returns.map(
-        lambda x: pd.notna(x) and abs(x) != float("inf")
-    )).sum().sum()
-)
+if len(returns) <= 250:
+    st.error("At least 251 daily returns are required for 250-day VaR backtesting.")
+    st.stop()
 
 data_quality_df = pd.DataFrame({
-    "Check": [
-        "Missing Values",
-        "Duplicate Dates",
-        "Invalid Values"
-    ],
-    "Count": [
-        missing_values,
-        duplicate_dates,
-        invalid_values
-    ]
+    "Check": ["Missing Values", "Duplicate Dates", "Invalid Values"],
+    "Count": [missing_values, duplicate_dates, invalid_values],
 })
 
 # 2. 포트폴리오 투자 비중
@@ -74,7 +107,7 @@ with st.sidebar:
     st.header("Portfolio Settings")
     st.write("Adjust ETF portfolio weights")
 
-    if st.button("Reset to Default", use_container_width=True):
+    if st.button("Reset to Default", width="stretch"):
         reset_portfolio_weights()
         st.session_state.active_weights = default_weights.copy()
         st.rerun()
@@ -99,7 +132,7 @@ with st.sidebar:
     if total_weight == 100:
         st.success("Portfolio weights are valid.")
 
-        if st.button("Apply Weights", use_container_width=True):
+        if st.button("Apply Weights", width="stretch"):
             st.session_state.active_weights = {
                 etf: weight / 100
                 for etf, weight in selected_weights.items()
@@ -136,7 +169,7 @@ with st.sidebar:
             "Pending (%)": "{:.0f}%"
         }),
         hide_index=True,
-        use_container_width=True
+        width="stretch"
     )
 
     if any(
@@ -151,10 +184,19 @@ with st.sidebar:
 
 # 3. 포트폴리오 위험지표 계산
 # 포트폴리오 일간 수익률
-portfolio_returns = returns.mul(pd.Series(weights)).sum(axis=1)
+portfolio_returns = returns.mul(
+    pd.Series(weights).reindex(returns.columns), axis=1
+).sum(axis=1, min_count=len(required_etfs))
+
+if portfolio_returns.isna().any():
+    st.error("Portfolio return calculation produced missing values.")
+    st.stop()
 
 # 포트폴리오 연율화 변동성
 portfolio_vol = portfolio_returns.std() * (252 ** 0.5)
+if not np.isfinite(portfolio_vol) or portfolio_vol <= 0:
+    st.error("Portfolio volatility must be finite and strictly positive.")
+    st.stop()
 
 # 연율화 공분산 행렬
 cov_matrix = returns.cov() * 252
@@ -235,80 +277,57 @@ additional_quality_df = pd.DataFrame({
     ]
 })
 
-# STEP 7-18: Price-to-Return Consistency Check
+# STEP 7-18 / 7-19: 가격-수익률 일치 및 커버리지 검증
+try:
+    prices = pd.read_csv("etf_prices.csv", index_col=0)
+    prices.index = pd.to_datetime(prices.index, errors="raise")
+    prices = prices.apply(pd.to_numeric, errors="raise")
+except (OSError, TypeError, ValueError, pd.errors.ParserError) as exc:
+    st.error(f"Cannot validate etf_prices.csv: {exc}")
+    st.stop()
 
-import numpy as np
-
-# 원본 ETF 가격 데이터 불러오기
-prices = pd.read_csv(
-    "etf_prices.csv",
-    index_col=0
+price_valid = (
+    not prices.empty
+    and not prices.index.hasnans
+    and not prices.index.duplicated().any()
+    and prices.index.is_monotonic_increasing
+    and np.isfinite(prices.to_numpy()).all()
 )
 
-prices.index = pd.to_datetime(prices.index)
+if not price_valid:
+    st.error("Invalid, unsorted or missing price data detected.")
+    st.stop()
 
-# 가격 데이터를 이용해 일간 수익률 재계산
-recalculated_returns = prices.pct_change(
-    fill_method=None
-)
-
-# 비교할 ETF 및 날짜 정렬
-common_dates = returns.index.intersection(
-    recalculated_returns.index
-)
-
-common_etfs = returns.columns.intersection(
-    recalculated_returns.columns
-)
-
-stored_returns = returns.loc[
-    common_dates, common_etfs
-]
-
-computed_returns = recalculated_returns.loc[
-    common_dates, common_etfs
-]
-
-# 두 수익률의 절대 오차
-return_difference = (
-    stored_returns - computed_returns
-).abs()
-
-max_return_difference = return_difference.max().max()
-
-# 허용 오차: 1e-8
-return_match = np.isclose(
-    stored_returns.to_numpy(),
-    computed_returns.to_numpy(),
-    rtol=0,
-    atol=1e-8,
-    equal_nan=False
-)
-
-mismatch_count = int((~return_match).sum())
-
-# STEP 7-19: Dataset Coverage Validation
-
-# 수익률 계산으로 생기는 첫 날짜 제외
+recalculated_returns = prices.pct_change(fill_method=None)
 expected_returns = recalculated_returns.iloc[1:]
 
-# 전체 날짜 및 ETF 구성이 동일한지 확인
 dates_match = returns.index.equals(expected_returns.index)
-
-etfs_match = (
-    set(returns.columns) == set(expected_returns.columns)
-)
+etfs_match = set(returns.columns) == set(expected_returns.columns)
 
 coverage_df = pd.DataFrame({
-    "Check": [
-        "Date Coverage Match",
-        "ETF Coverage Match"
-    ],
+    "Check": ["Date Coverage Match", "ETF Coverage Match"],
     "Result": [
         "Pass" if dates_match else "Review",
-        "Pass" if etfs_match else "Review"
-    ]
+        "Pass" if etfs_match else "Review",
+    ],
 })
+
+# 반드시 전체 날짜/ETF가 일치한 경우에만 수익률 숫자를 비교한다.
+if dates_match and etfs_match and not expected_returns.empty:
+    stored_returns = returns[required_etfs]
+    computed_returns = expected_returns[required_etfs]
+    return_difference = (stored_returns - computed_returns).abs()
+    max_return_difference = float(return_difference.to_numpy().max())
+    return_match = np.isclose(
+        stored_returns.to_numpy(), computed_returns.to_numpy(),
+        rtol=0, atol=1e-8, equal_nan=False,
+    )
+    mismatch_count = int((~return_match).sum())
+    compared_observations = int(return_match.size)
+else:
+    max_return_difference = float("nan")
+    mismatch_count = -1
+    compared_observations = 0
 
 with st.expander("Data & Methodology", expanded=False):
     info_col1, info_col2 = st.columns(2)
@@ -343,7 +362,7 @@ with st.expander("Data & Methodology", expanded=False):
     st.dataframe(
         data_quality_df,
         hide_index=True,
-        use_container_width=True
+        width="stretch"
     )
 
     if (
@@ -363,7 +382,7 @@ with st.expander("Data & Methodology", expanded=False):
     st.dataframe(
         additional_quality_df,
         hide_index=True,
-        use_container_width=True
+        width="stretch"
     )
 
     st.divider()
@@ -374,22 +393,25 @@ with st.expander("Data & Methodology", expanded=False):
 
     check_col1.metric(
         "Maximum Return Difference",
-        f"{max_return_difference:.10f}"
+        f"{max_return_difference:.10f}" if compared_observations else "N/A"
     )
 
     check_col2.metric(
         "Mismatched Observations",
-        f"{mismatch_count:,}"
+        f"{mismatch_count:,}" if compared_observations else "N/A"
     )
 
-    if mismatch_count == 0:
+    if compared_observations == 0:
+        st.warning("No complete matching coverage; numeric comparison skipped.")
+    elif mismatch_count == 0:
         st.success(
-            "Stored ETF returns match recalculated price returns."
+            f"Stored ETF returns match recalculated price returns "
+            f"({compared_observations:,} observations compared)."
         )
     else:
         st.warning(
-            "Differences detected between stored and "
-            "recalculated ETF returns."
+            f"{mismatch_count:,} of {compared_observations:,} "
+            "price-derived returns did not match stored returns."
         )
 
     st.subheader("Dataset Coverage Validation")
@@ -397,7 +419,7 @@ with st.expander("Data & Methodology", expanded=False):
     st.dataframe(
         coverage_df,
         hide_index=True,
-        use_container_width=True
+        width="stretch"
     )
 
     if dates_match and etfs_match:
@@ -406,6 +428,33 @@ with st.expander("Data & Methodology", expanded=False):
         st.warning(
             "Dataset coverage mismatch detected."
         )
+
+
+# 검정 함수: 0회/전부 예외 등 극단적 표본에서도 0으로 나누지 않는다.
+def christoffersen_independence(exception_series):
+    exceptions = pd.Series(exception_series).astype(int).reset_index(drop=True)
+    previous = exceptions.shift(1)
+    n00 = int(((previous == 0) & (exceptions == 0)).sum())
+    n01 = int(((previous == 0) & (exceptions == 1)).sum())
+    n10 = int(((previous == 1) & (exceptions == 0)).sum())
+    n11 = int(((previous == 1) & (exceptions == 1)).sum())
+
+    total = n00 + n01 + n10 + n11
+    if total == 0:
+        return float("nan"), float("nan")
+
+    # 관측이 없는 시작 상태는 우도에 기여하지 않으므로 확률을 0으로 둔다.
+    p01 = n01 / (n00 + n01) if (n00 + n01) else 0.0
+    p11 = n11 / (n10 + n11) if (n10 + n11) else 0.0
+    p = (n01 + n11) / total
+
+    def loglike(success, failure, probability):
+        return xlogy(success, probability) + xlogy(failure, 1 - probability)
+
+    alternative_ll = loglike(n01, n00, p01) + loglike(n11, n10, p11)
+    null_ll = loglike(n01 + n11, n00 + n10, p)
+    lr = max(0.0, float(2 * (alternative_ll - null_ll)))
+    return lr, float(chi2.sf(lr, df=1))
 
 
 # Dashboard navigation
@@ -711,7 +760,7 @@ with tab_risk:
 
     st.altair_chart(
         combined_chart,
-        use_container_width=True
+        width="stretch"
     )
 
     correlation_matrix = returns.corr()
@@ -765,7 +814,7 @@ with tab_risk:
                 width=600,
                 height=500
             ),
-            use_container_width=False
+            width="content"
         )
 
     st.divider()
@@ -787,7 +836,7 @@ with tab_risk:
     st.dataframe(
         tail_risk_df,
         hide_index=True,
-        use_container_width=True
+        width="stretch"
     )
 
 
@@ -816,7 +865,7 @@ with tab_risk:
 
     st.altair_chart(
         risk_chart,
-        use_container_width=True
+        width="stretch"
     )
 
     st.markdown("#### Allocation vs Risk Contribution")
@@ -833,7 +882,7 @@ with tab_risk:
             "Risk Contribution (%)": "{:.2f}%"
         }),
         hide_index=True,
-        use_container_width=True
+        width="stretch"
     )
 
     # 위험기여도 합계 검증
@@ -890,7 +939,7 @@ with tab_risk:
 
     st.altair_chart(
         gap_chart,
-        use_container_width=True
+        width="stretch"
     )
 
 
@@ -972,35 +1021,9 @@ with tab_validation:
     observation_count = len(backtest_df)
     exception_rate = exception_count / observation_count * 100
 
-    exception_series = backtest_df["Exception"].astype(int)
-    previous_exception = exception_series.shift(1)
-
-    n00 = ((previous_exception == 0) & (exception_series == 0)).sum()
-    n01 = ((previous_exception == 0) & (exception_series == 1)).sum()
-    n10 = ((previous_exception == 1) & (exception_series == 0)).sum()
-    n11 = ((previous_exception == 1) & (exception_series == 1)).sum()
-
-    p01 = n01 / (n00 + n01)
-    p11 = n11 / (n10 + n11)
-
-    # 전체 전이에서 예외가 발생한 비율
-    p = (n01 + n11) / (n00 + n01 + n10 + n11)
-
-    # Christoffersen 독립성 검정통계량
-    christoffersen_lr = 2 * (
-        xlogy(n00, (1 - p01) / (1 - p))
-        + xlogy(n01, p01 / p)
-        + xlogy(n10, (1 - p11) / (1 - p))
-        + xlogy(n11, p11 / p)
+    christoffersen_lr, christoffersen_pvalue = christoffersen_independence(
+        backtest_df["Exception"]
     )
-
-    # p-value 계산
-    christoffersen_pvalue = chi2.sf(
-        christoffersen_lr,
-        df=1
-    )
-
-
 
     expected_exception_rate = 0.05
 
@@ -1075,7 +1098,7 @@ with tab_validation:
 
     st.altair_chart(
         returns_line + var_line + exceptions,
-        use_container_width=True
+        width="stretch"
     )
 
     # VaR 검정 결과 요약
@@ -1106,7 +1129,7 @@ with tab_validation:
     st.dataframe(
         validation_df,
         hide_index=True,
-        use_container_width=True
+        width="stretch"
     )
     with st.expander("Kupiec POF Test — Details"):
         kupiec_col1, kupiec_col2 = st.columns(2)
@@ -1304,7 +1327,7 @@ with tab_validation:
             "Expected Rate (%)": "{:.2f}%"
         }),
         hide_index=True,
-        use_container_width=True
+        width="stretch"
     )
 
     # STEP 7-5: Kupiec POF Test Comparison
@@ -1356,45 +1379,16 @@ with tab_validation:
             "p-value": "{:.4f}"
         }),
         hide_index=True,
-        use_container_width=True
+        width="stretch"
     )
 
     # STEP 7-6: Christoffersen Independence Test Comparison
 
-    def independence_test(exception_series):
-        exceptions = exception_series.astype(int)
-
-        previous = exceptions.shift(1)
-
-        n00 = int(((previous == 0) & (exceptions == 0)).sum())
-        n01 = int(((previous == 0) & (exceptions == 1)).sum())
-        n10 = int(((previous == 1) & (exceptions == 0)).sum())
-        n11 = int(((previous == 1) & (exceptions == 1)).sum())
-
-        # 전이확률
-        p01 = n01 / (n00 + n01)
-        p11 = n11 / (n10 + n11)
-
-        p = (n01 + n11) / (n00 + n01 + n10 + n11)
-
-        # 독립성 검정통계량
-        lr_ind = 2 * (
-            xlogy(n00, (1 - p01) / (1 - p))
-            + xlogy(n01, p01 / p)
-            + xlogy(n10, (1 - p11) / (1 - p))
-            + xlogy(n11, p11 / p)
-        )
-
-        p_value = chi2.sf(lr_ind, df=1)
-
-        return lr_ind, p_value
-
-
-    historical_ind_lr, historical_ind_p = independence_test(
+    historical_ind_lr, historical_ind_p = christoffersen_independence(
         model_backtest_df["Historical Exception"]
     )
 
-    ewma_ind_lr, ewma_ind_p = independence_test(
+    ewma_ind_lr, ewma_ind_p = christoffersen_independence(
         model_backtest_df["EWMA Exception"]
     )
 
@@ -1424,7 +1418,7 @@ with tab_validation:
             "p-value": "{:.4f}"
         }),
         hide_index=True,
-        use_container_width=True
+        width="stretch"
     )
 
     # Conditional Coverage Test
@@ -1489,7 +1483,7 @@ with tab_validation:
             "Conditional Coverage p-value": "{:.4f}"
         }),
         hide_index=True,
-        use_container_width=True
+        width="stretch"
     )
 
     # STEP 7-9: VaR Model Behavior Comparison
@@ -1550,7 +1544,7 @@ with tab_validation:
     st.dataframe(
         exception_comparison_df,
         hide_index=True,
-        use_container_width=True
+        width="stretch"
     )
 
     # STEP 7-10: VaR Exception Date Analysis
@@ -1608,7 +1602,7 @@ with tab_validation:
             "Historical VaR": "{:.2f}%",
             "EWMA VaR": "{:.2f}%"
         }),
-        use_container_width=True
+        width="stretch"
     )
 
 
@@ -1744,7 +1738,7 @@ with tab_stress:
             "Difference (%p)": "{:+.2f}"
         }),
         hide_index=True,
-        use_container_width=True
+        width="stretch"
     )
 
     # 관세 충격 급락 기간의 ETF별 일간 수익률
@@ -1804,7 +1798,7 @@ with tab_stress:
 
     st.altair_chart(
         contribution_chart,
-        use_container_width=True
+        width="stretch"
     )
 
 
@@ -1888,7 +1882,7 @@ with tab_stress:
             "EWMA − Historical (%p)": "{:+.2f}"
         }),
         hide_index=True,
-        use_container_width=True
+        width="stretch"
     )
 
     # STEP 7-12: VaR Response Magnitude
@@ -1964,7 +1958,7 @@ with tab_simulation:
             "Change (%p)": "{:+.2f}"
         }),
         hide_index=True,
-        use_container_width=True
+        width="stretch"
     )
 
     # 비교표를 그래프용 데이터로 변환
@@ -2032,7 +2026,7 @@ with tab_simulation:
         with col:
             st.altair_chart(
                 chart,
-                use_container_width=True
+                width="stretch"
             )
 
 
