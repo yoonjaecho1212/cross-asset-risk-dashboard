@@ -72,9 +72,9 @@
 
 포트폴리오는 매 거래일 목표 비중으로 리밸런싱한다고 가정합니다.
 
-$$
+```math
 r_{p,t}=\sum_{i=1}^{n}w_i r_{i,t}
-$$
+```
 
 - \(r_{p,t}\): t일 포트폴리오 수익률
 - \(w_i\): i번째 ETF의 목표 투자 비중
@@ -87,9 +87,9 @@ $$
 
 포트폴리오 수익률의 표본 표준편차를 252거래일 기준으로 연율화합니다.
 
-$$
-\sigma_{p,\mathrm{ann}}=\operatorname{Std}(r_{p,t})\sqrt{252}
-$$
+```math
+\sigma_{p,\mathrm{ann}}=\mathrm{Std}(r_{p,t})\sqrt{252}
+```
 
 연율화 변동성은 일별 수익률의 독립성과 분산의 시간 비례 관계를 근사적으로 사용하는 지표입니다.
 
@@ -97,9 +97,9 @@ $$
 
 Historical VaR는 관측된 포트폴리오 일간 수익률의 하위 분위수를 이용합니다.
 
-$$
+```math
 VaR_{\alpha}=-Q_{1-\alpha}(r_p)
-$$
+```
 
 - \(\alpha\): 신뢰수준(95% 또는 99%)
 - \(Q_{1-\alpha}\): 포트폴리오 수익률의 하위 분위수
@@ -112,11 +112,11 @@ $$
 
 Expected Shortfall은 VaR 임계값 이하에 해당하는 수익률의 평균 손실로 추정합니다.
 
-$$
+```math
 ES_{\alpha}
 =
 -E[r_p\mid r_p\leq Q_{1-\alpha}(r_p)]
-$$
+```
 
 ES는 VaR가 직접 설명하지 못하는 꼬리 구간의 손실 규모를 추가적으로 보여줍니다.
 
@@ -126,13 +126,13 @@ ES는 VaR가 직접 설명하지 못하는 꼬리 구간의 손실 규모를 추
 
 누적 자산가치가 이전 최고점에서 얼마나 하락했는지를 측정합니다.
 
-$$
+```math
 DD_t=\frac{W_t}{\max_{s\leq t}W_s}-1
-$$
+```
 
-$$
+```math
 MDD=\min_t DD_t
-$$
+```
 
 - \(W_t\): t시점 누적 자산가치
 - \(DD_t\): t시점 낙폭
@@ -141,10 +141,10 @@ $$
 
 연율화 산술평균 수익률에서 가정한 연간 무위험수익률을 차감하고 연율화 변동성으로 나눕니다.
 
-$$
+```math
 Sharpe=
 \frac{252\bar r_p-r_f}{\sigma_{p,\mathrm{ann}}}
-$$
+```
 
 - \(\bar r_p\): 평균 일간 포트폴리오 수익률
 - \(r_f\): 연간 무위험수익률 가정(3%)
@@ -155,17 +155,17 @@ Sharpe Ratio에 사용하는 산술평균 연율화 수익률은 성과 비교�
 
 연율화 공분산 행렬을 이용해 포트폴리오 전체 변동성을 자산별로 분해합니다.
 
-$$
+```math
 \sigma_p=\sqrt{w^\top\Sigma w}
-$$
+```
 
-$$
+```math
 RC_i=w_i\frac{(\Sigma w)_i}{\sigma_p}
-$$
+```
 
-$$
+```math
 \sum_{i=1}^{n}RC_i=\sigma_p
-$$
+```
 
 - \(RC_i\): i번째 자산의 부호 있는 절대 위험기여도
 - \(\Sigma\): 연율화 수익률 공분산 행렬
@@ -194,17 +194,17 @@ $$
 
 RiskMetrics 방식의 EWMA(Exponentially Weighted Moving Average) 변동성 추정 방식을 적용합니다.
 
-$$
+```math
 \sigma_t^2
 =
 \lambda\sigma_{t-1}^2
 +
 (1-\lambda)r_{t-1}^2
-$$
+```
 
-$$
+```math
 VaR_{95\%,t}=z_{0.95}\sigma_t
-$$
+```
 
 적용 가정은 다음과 같습니다.
 
@@ -220,13 +220,13 @@ $$
 
 실제 포트폴리오 손실이 예측된 VaR 수준보다 클 때 초과손실로 분류합니다.
 
-$$
+```math
 I_t=
 \begin{cases}
 1 & \text{if }r_{p,t}<-VaR_t\\
 0 & \text{otherwise}
 \end{cases}
-$$
+```
 
 95% VaR에서는 이론적으로 초과손실 비율이 약 5%일 것으로 기대합니다.
 
@@ -372,9 +372,9 @@ Historical VaR는 과거 관측치의 이동창을 사용하고, EWMA VaR는 최
 
 일간 수익률은 다음과 같이 계산합니다.
 
-$$
+```math
 r_{i,t}=\frac{P_{i,t}}{P_{i,t-1}}-1
-$$
+```
 
 ### 검증 절차
 

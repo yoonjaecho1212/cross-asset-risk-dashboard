@@ -219,7 +219,7 @@ risk_free_rate = 0.03
 portfolio_sharpe = (portfolio_returns.mean() * 252 - risk_free_rate) / portfolio_vol
 
 portfolio_wealth = (1 + portfolio_returns).cumprod()
-portfolio_drawdown = portfolio_wealth / portfolio_wealth.cummax() - 1
+portfolio_drawdown = portfolio_wealth / portfolio_wealth.cummax().clip(lower=1.0) - 1
 portfolio_mdd = portfolio_drawdown.min()
 var_95 = -portfolio_returns.quantile(0.05)
 
@@ -292,6 +292,7 @@ price_valid = (
     and not prices.index.duplicated().any()
     and prices.index.is_monotonic_increasing
     and np.isfinite(prices.to_numpy()).all()
+    and (prices > 0).all().all()
 )
 
 if not price_valid:
@@ -328,6 +329,10 @@ else:
     max_return_difference = float("nan")
     mismatch_count = -1
     compared_observations = 0
+
+if not (dates_match and etfs_match) or mismatch_count != 0:
+    st.error("Price/return coverage or values do not match. Correct the CSV files before analysis.")
+    st.stop()
 
 with st.expander("Data & Methodology", expanded=False):
     info_col1, info_col2 = st.columns(2)
@@ -440,10 +445,10 @@ def christoffersen_independence(exception_series):
     n11 = int(((previous == 1) & (exceptions == 1)).sum())
 
     total = n00 + n01 + n10 + n11
-    if total == 0:
+    if total == 0 or (n00 + n01) == 0 or (n10 + n11) == 0:
         return float("nan"), float("nan")
 
-    # 관측이 없는 시작 상태는 우도에 기여하지 않으므로 확률을 0으로 둔다.
+    # Both starting states must be observed to interpret the asymptotic test.
     p01 = n01 / (n00 + n01) if (n00 + n01) else 0.0
     p11 = n11 / (n10 + n11) if (n10 + n11) else 0.0
     p = (n01 + n11) / total
@@ -455,6 +460,20 @@ def christoffersen_independence(exception_series):
     null_ll = loglike(n01 + n11, n00 + n10, p)
     lr = max(0.0, float(2 * (alternative_ll - null_ll)))
     return lr, float(chi2.sf(lr, df=1))
+
+
+def test_decision(p):
+    if not np.isfinite(p):
+        return "N/A (Insufficient Transitions)"
+    return "Fail to Reject" if p >= 0.05 else "Reject"
+
+
+def combined_decision(pvalues):
+    if any(np.isfinite(p) and p < 0.05 for p in pvalues):
+        return "Rejected (At Least One Test)"
+    if not all(np.isfinite(p) for p in pvalues):
+        return "N/A (Insufficient Transitions)"
+    return "Fail to Reject (All Tests)"
 
 
 # Dashboard navigation
@@ -624,7 +643,7 @@ with tab_overview:
     spy_vol = returns["SPY"].std() * (252 ** 0.5)
 
     spy_wealth = (1 + returns["SPY"]).cumprod()
-    spy_drawdown = spy_wealth / spy_wealth.cummax() - 1
+    spy_drawdown = spy_wealth / spy_wealth.cummax().clip(lower=1.0) - 1
     spy_mdd = spy_drawdown.min()
 
     vol_reduction = (1 - portfolio_vol / spy_vol) * 100
@@ -1123,7 +1142,7 @@ with tab_validation:
     })
 
     validation_df["Decision (5%)"] = validation_df["p-value"].apply(
-        lambda p: "Fail to Reject" if p >= 0.05 else "Reject"
+        test_decision
     )
 
     st.dataframe(
@@ -1169,7 +1188,9 @@ with tab_validation:
             f"{christoffersen_pvalue:.4f}"
         )
 
-        if christoffersen_pvalue >= 0.05:
+        if not np.isfinite(christoffersen_pvalue):
+            st.info("N/A: insufficient transitions for this test.")
+        elif christoffersen_pvalue >= 0.05:
             st.info(
                 "Fail to reject H₀: No statistically significant "
                 "dependence between consecutive VaR exceptions "
@@ -1196,7 +1217,9 @@ with tab_validation:
             f"{conditional_coverage_pvalue:.4f}"
         )
 
-        if conditional_coverage_pvalue >= 0.05:
+        if not np.isfinite(conditional_coverage_pvalue):
+            st.info("N/A: insufficient transitions for this test.")
+        elif conditional_coverage_pvalue >= 0.05:
             st.info(
                 "Fail to reject H₀: No statistically significant "
                 "evidence of incorrect VaR coverage at the "
@@ -1367,7 +1390,7 @@ with tab_validation:
 
     kupiec_comparison_df["Decision (5%)"] = (
         kupiec_comparison_df["p-value"].apply(
-            lambda p: "Fail to Reject" if p >= 0.05 else "Reject"
+            test_decision
         )
     )
 
@@ -1406,7 +1429,7 @@ with tab_validation:
 
     independence_comparison_df["Decision (5%)"] = (
         independence_comparison_df["p-value"].apply(
-            lambda p: "Fail to Reject" if p >= 0.05 else "Reject"
+            test_decision
         )
     )
 
@@ -1462,13 +1485,10 @@ with tab_validation:
     # 세 검정을 모두 통과했는지 판정
     validation_summary_df["Validation Result"] = (
         validation_summary_df.apply(
-            lambda row: "Fail to Reject (All Tests)"
-            if (
-                row["Kupiec p-value"] >= 0.05
-                and row["Independence p-value"] >= 0.05
-                and row["Conditional Coverage p-value"] >= 0.05
-            )
-            else "Rejected (At Least One Test)",
+            lambda row: combined_decision([
+                row["Kupiec p-value"], row["Independence p-value"],
+                row["Conditional Coverage p-value"]
+            ]),
             axis=1
         )
     )
@@ -1606,306 +1626,341 @@ with tab_validation:
     )
 
 
+# Fixed NYSE scenario dates; 2025-04-18 (Good Friday) is not a session.
+stress_required_dates = pd.to_datetime([
+    '2025-03-24',
+    '2025-03-25',
+    '2025-03-26',
+    '2025-03-27',
+    '2025-03-28',
+    '2025-03-31',
+    '2025-04-01',
+    '2025-04-02',
+    '2025-04-03',
+    '2025-04-04',
+    '2025-04-07',
+    '2025-04-08',
+    '2025-04-09',
+    '2025-04-10',
+    '2025-04-11',
+    '2025-04-14',
+    '2025-04-15',
+    '2025-04-16',
+    '2025-04-17',
+    '2025-04-21',
+    '2025-04-22',
+    '2025-04-23',
+    '2025-04-24',
+    '2025-04-25',
+    '2025-04-28',
+    '2025-04-29',
+    '2025-04-30',
+])
+stress_available = stress_required_dates.isin(model_backtest_df.index).all()
+
 with tab_stress:
-    st.caption("Historical tariff-shock scenario analysis and exact return attribution.")
-
-    # Stress Testing: 2025 Tariff Shock
-    st.subheader("Historical Stress Testing")
-
-    stress_start = "2025-04-02"
-    stress_end = "2025-04-09"
-
-    stress_returns = portfolio_returns.loc[
-        stress_start:stress_end
-    ]
-
-    # 관세 충격 기간의 SPY 수익률
-    stress_spy_returns = returns["SPY"].loc[
-        stress_start:stress_end
-    ]
-
-    # 해당 기간 누적수익률 계산
-    stress_portfolio_return = (1 + stress_returns).prod() - 1
-    stress_spy_return = (1 + stress_spy_returns).prod() - 1
-
-    # 결과 표시
-    stress_col1, stress_col2 = st.columns(2)
-
-    stress_col1.metric(
-        "Portfolio Return — Tariff Shock",
-        f"{stress_portfolio_return * 100:.2f}%"
-    )
-
-    stress_col2.metric(
-        "SPY Return — Tariff Shock",
-        f"{stress_spy_return * 100:.2f}%"
-    )
-
-    # 관세 충격 기간 누적수익률
-    stress_cumulative = pd.DataFrame({
-        "Portfolio": (1 + stress_returns).cumprod() - 1,
-        "SPY": (1 + stress_spy_returns).cumprod() - 1
-    })
-
-    stress_cumulative.index = pd.to_datetime(
-        stress_cumulative.index
-    )
-
-
-    stress_chart_df = (stress_cumulative * 100).copy()
-
-    stress_chart_df.index = stress_chart_df.index.strftime("%m/%d")
-
-    stress_chart_df.index.name = "Trading Date"
-
-    st.line_chart(
-        stress_chart_df,
-        x_label="Trading Date",
-        y_label="Cumulative Return (%)",
-        color=["#527FAE", "#A3B1C4"]
-    )
-
-    # 관세 충격 급락 구간: 2025-04-03 ~ 2025-04-08
-    crash_start = "2025-04-03"
-    crash_end = "2025-04-08"
-
-    crash_portfolio = (
-        (1 + portfolio_returns.loc[crash_start:crash_end]).prod() - 1
-    )
-
-    crash_spy = (
-        (1 + returns["SPY"].loc[crash_start:crash_end]).prod() - 1
-    )
-
-    crash_col1, crash_col2 = st.columns(2)
-
-    crash_col1.metric(
-        "Portfolio Return — Crash Period",
-        f"{crash_portfolio * 100:.2f}%"
-    )
-
-    crash_col2.metric(
-        "SPY Return — Crash Period",
-        f"{crash_spy * 100:.2f}%"
-    )
-
-    # 관세 유예 발표일: 2025-04-09
-    rebound_date = "2025-04-09"
-
-    rebound_portfolio = portfolio_returns.loc[rebound_date]
-    rebound_spy = returns["SPY"].loc[rebound_date]
-
-    rebound_col1, rebound_col2 = st.columns(2)
-
-    rebound_col1.metric(
-        "Portfolio Return — Rebound Day",
-        f"{rebound_portfolio * 100:.2f}%"
-    )
-
-    rebound_col2.metric(
-        "SPY Return — Rebound Day",
-        f"{rebound_spy * 100:.2f}%"
-    )
-
-    st.markdown("#### Stress Test Summary")
-
-    stress_summary = pd.DataFrame({
-        "Scenario": [
-            "Market Crash (Apr 3–8)",
-            "Rebound (Apr 9)",
-            "Full Event (Apr 2–9)"
-        ],
-        "Portfolio (%)": [
-            crash_portfolio * 100,
-            rebound_portfolio * 100,
-            stress_portfolio_return * 100
-        ],
-        "SPY (%)": [
-            crash_spy * 100,
-            rebound_spy * 100,
-            stress_spy_return * 100
-        ]
-    })
-
-    stress_summary["Difference (%p)"] = (
-        stress_summary["Portfolio (%)"] - stress_summary["SPY (%)"]
-    )
-
-    st.dataframe(
-        stress_summary.style.format({
-            "Portfolio (%)": "{:+.2f}%",
-            "SPY (%)": "{:+.2f}%",
-            "Difference (%p)": "{:+.2f}"
-        }),
-        hide_index=True,
-        width="stretch"
-    )
-
-    # 관세 충격 급락 기간의 ETF별 일간 수익률
-    crash_daily_returns = returns.loc[
-        crash_start:crash_end
-    ]
-
-    # 해당 기간의 포트폴리오 일간 수익률
-    crash_daily_portfolio = portfolio_returns.loc[
-        crash_start:crash_end
-    ]
-
-    # 각 거래일 시작 시점까지 누적된 포트폴리오 가치
-    wealth_before_day = (
-        (1 + crash_daily_portfolio).cumprod()
-        .shift(1, fill_value=1.0)
-    )
-
-    # 일별 ETF 기여도를 누적수익률 기준으로 환산
-    exact_contribution = (
-        crash_daily_returns
-        .mul(pd.Series(weights), axis=1)
-        .mul(wealth_before_day, axis=0)
-        .sum(axis=0)
-        * 100
-    )
-
-    # 기여도 합계 검증
-    contribution_total = exact_contribution.sum()
-
-    st.subheader("Stress Test — Asset Contribution")
-
-    contribution_df = exact_contribution.reset_index()
-
-    contribution_df.columns = ["ETF", "Contribution (%p)"]
-
-    contribution_chart = alt.Chart(contribution_df).mark_bar().encode(
-        x=alt.X(
-            "Contribution (%p):Q",
-            title="Return Contribution (%p)"
-        ),
-        y=alt.Y(
-            "ETF:N",
-            sort="-x",
-            title=None
-        ),
-        color=alt.condition(
-            alt.datum["Contribution (%p)"] >= 0,
-            alt.value("#4D9D98"),
-            alt.value("#E57373")
-        ),
-        tooltip=[
-            "ETF:N",
-            alt.Tooltip("Contribution (%p):Q", format=".2f")
-        ]
-    ).properties(height=260)
-
-    st.altair_chart(
-        contribution_chart,
-        width="stretch"
-    )
-
-
-
-    # 정확한 손익 기여도 합계 검증
-    contribution_difference = (
-        contribution_total - crash_portfolio * 100
-    )
-
-    check_col1, check_col2 = st.columns(2)
-
-    check_col1.metric(
-        "Total Asset Contribution",
-        f"{contribution_total:.2f}%"
-    )
-
-    check_col2.metric(
-        "Portfolio Crash Return",
-        f"{crash_portfolio * 100:.2f}%"
-    )
-
-    if abs(contribution_difference) < 1e-8:
-        st.success("Asset contributions reconcile with portfolio return.")
+    if not stress_available:
+        st.warning("Tariff scenario unavailable: complete event dates and VaR history are required.")
     else:
-        st.warning(
-            f"Contribution difference: {contribution_difference:.6f}%p"
+        st.caption("Historical tariff-shock scenario analysis and exact return attribution.")
+
+        # Stress Testing: 2025 Tariff Shock
+        st.subheader("Historical Stress Testing")
+
+        stress_start = "2025-04-02"
+        stress_end = "2025-04-09"
+
+        stress_returns = portfolio_returns.loc[
+            stress_start:stress_end
+        ]
+
+        # 관세 충격 기간의 SPY 수익률
+        stress_spy_returns = returns["SPY"].loc[
+            stress_start:stress_end
+        ]
+
+        # 해당 기간 누적수익률 계산
+        stress_portfolio_return = (1 + stress_returns).prod() - 1
+        stress_spy_return = (1 + stress_spy_returns).prod() - 1
+
+        # 결과 표시
+        stress_col1, stress_col2 = st.columns(2)
+
+        stress_col1.metric(
+            "Portfolio Return — Tariff Shock",
+            f"{stress_portfolio_return * 100:.2f}%"
         )
 
-    st.divider()
-    st.header("Tariff Shock — VaR Dynamics")
-    st.caption("Comparison of pre-shock, shock, and post-shock VaR model behavior.")
+        stress_col2.metric(
+            "SPY Return — Tariff Shock",
+            f"{stress_spy_return * 100:.2f}%"
+        )
 
-    # STEP 7-11: Tariff Shock VaR Response Analysis
-
-    # 날짜 인덱스 통일
-    tariff_var_df = model_backtest_df.copy()
-    tariff_var_df.index = pd.to_datetime(tariff_var_df.index)
-
-    # 분석 구간 설정
-    tariff_periods = {
-        "Pre-Shock": ("2025-03-24", "2025-04-02"),
-        "Shock & Rebound": ("2025-04-03", "2025-04-09"),
-        "Post-Shock": ("2025-04-10", "2025-04-30")
-    }
-
-    tariff_results = []
-
-    for period_name, (start, end) in tariff_periods.items():
-        period_data = tariff_var_df.loc[start:end]
-
-        tariff_results.append({
-            "Period": period_name,
-            "Trading Days": len(period_data),
-            "Historical VaR (%)": (
-                period_data["Historical VaR"].mean() * 100
-            ),
-            "EWMA VaR (%)": (
-                period_data["EWMA VaR"].mean() * 100
-            ),
-            "Historical Exceptions": int(
-                period_data["Historical Exception"].sum()
-            ),
-            "EWMA Exceptions": int(
-                period_data["EWMA Exception"].sum()
-            )
+        # 관세 충격 기간 누적수익률
+        stress_cumulative = pd.DataFrame({
+            "Portfolio": (1 + stress_returns).cumprod() - 1,
+            "SPY": (1 + stress_spy_returns).cumprod() - 1
         })
 
-    tariff_results_df = pd.DataFrame(tariff_results)
+        stress_cumulative.index = pd.to_datetime(
+            stress_cumulative.index
+        )
 
-    tariff_results_df["EWMA − Historical (%p)"] = (
-        tariff_results_df["EWMA VaR (%)"]
-        - tariff_results_df["Historical VaR (%)"]
-    )
 
-    st.subheader("Tariff Shock — VaR Model Response")
+        stress_chart_df = (stress_cumulative * 100).copy()
 
-    st.dataframe(
-        tariff_results_df.style.format({
-            "Historical VaR (%)": "{:.2f}%",
-            "EWMA VaR (%)": "{:.2f}%",
-            "EWMA − Historical (%p)": "{:+.2f}"
-        }),
-        hide_index=True,
-        width="stretch"
-    )
+        stress_chart_df.index = stress_chart_df.index.strftime("%m/%d")
 
-    # STEP 7-12: VaR Response Magnitude
+        stress_chart_df.index.name = "Trading Date"
 
-    # 충격 전후 평균 VaR 추출
-    pre_shock = tariff_results_df.loc[
-        tariff_results_df["Period"] == "Pre-Shock"
-    ].iloc[0]
+        st.line_chart(
+            stress_chart_df,
+            x_label="Trading Date",
+            y_label="Cumulative Return (%)",
+            color=["#527FAE", "#A3B1C4"]
+        )
 
-    post_shock = tariff_results_df.loc[
-        tariff_results_df["Period"] == "Post-Shock"
-    ].iloc[0]
+        # 관세 충격 급락 구간: 2025-04-03 ~ 2025-04-08
+        crash_start = "2025-04-03"
+        crash_end = "2025-04-08"
 
-    # 모델별 VaR 변화율
-    historical_var_change = (
-        post_shock["Historical VaR (%)"]
-        / pre_shock["Historical VaR (%)"] - 1
-    ) * 100
+        crash_portfolio = (
+            (1 + portfolio_returns.loc[crash_start:crash_end]).prod() - 1
+        )
 
-    ewma_var_change = (
-        post_shock["EWMA VaR (%)"]
-        / pre_shock["EWMA VaR (%)"] - 1
-    ) * 100
+        crash_spy = (
+            (1 + returns["SPY"].loc[crash_start:crash_end]).prod() - 1
+        )
+
+        crash_col1, crash_col2 = st.columns(2)
+
+        crash_col1.metric(
+            "Portfolio Return — Crash Period",
+            f"{crash_portfolio * 100:.2f}%"
+        )
+
+        crash_col2.metric(
+            "SPY Return — Crash Period",
+            f"{crash_spy * 100:.2f}%"
+        )
+
+        # 관세 유예 발표일: 2025-04-09
+        rebound_date = "2025-04-09"
+
+        rebound_portfolio = portfolio_returns.loc[rebound_date]
+        rebound_spy = returns["SPY"].loc[rebound_date]
+
+        rebound_col1, rebound_col2 = st.columns(2)
+
+        rebound_col1.metric(
+            "Portfolio Return — Rebound Day",
+            f"{rebound_portfolio * 100:.2f}%"
+        )
+
+        rebound_col2.metric(
+            "SPY Return — Rebound Day",
+            f"{rebound_spy * 100:.2f}%"
+        )
+
+        st.markdown("#### Stress Test Summary")
+
+        stress_summary = pd.DataFrame({
+            "Scenario": [
+                "Market Crash (Apr 3–8)",
+                "Rebound (Apr 9)",
+                "Full Event (Apr 2–9)"
+            ],
+            "Portfolio (%)": [
+                crash_portfolio * 100,
+                rebound_portfolio * 100,
+                stress_portfolio_return * 100
+            ],
+            "SPY (%)": [
+                crash_spy * 100,
+                rebound_spy * 100,
+                stress_spy_return * 100
+            ]
+        })
+
+        stress_summary["Difference (%p)"] = (
+            stress_summary["Portfolio (%)"] - stress_summary["SPY (%)"]
+        )
+
+        st.dataframe(
+            stress_summary.style.format({
+                "Portfolio (%)": "{:+.2f}%",
+                "SPY (%)": "{:+.2f}%",
+                "Difference (%p)": "{:+.2f}"
+            }),
+            hide_index=True,
+            width="stretch"
+        )
+
+        # 관세 충격 급락 기간의 ETF별 일간 수익률
+        crash_daily_returns = returns.loc[
+            crash_start:crash_end
+        ]
+
+        # 해당 기간의 포트폴리오 일간 수익률
+        crash_daily_portfolio = portfolio_returns.loc[
+            crash_start:crash_end
+        ]
+
+        # 각 거래일 시작 시점까지 누적된 포트폴리오 가치
+        wealth_before_day = (
+            (1 + crash_daily_portfolio).cumprod()
+            .shift(1, fill_value=1.0)
+        )
+
+        # 일별 ETF 기여도를 누적수익률 기준으로 환산
+        exact_contribution = (
+            crash_daily_returns
+            .mul(pd.Series(weights), axis=1)
+            .mul(wealth_before_day, axis=0)
+            .sum(axis=0)
+            * 100
+        )
+
+        # 기여도 합계 검증
+        contribution_total = exact_contribution.sum()
+
+        st.subheader("Stress Test — Asset Contribution")
+
+        contribution_df = exact_contribution.reset_index()
+
+        contribution_df.columns = ["ETF", "Contribution (%p)"]
+
+        contribution_chart = alt.Chart(contribution_df).mark_bar().encode(
+            x=alt.X(
+                "Contribution (%p):Q",
+                title="Return Contribution (%p)"
+            ),
+            y=alt.Y(
+                "ETF:N",
+                sort="-x",
+                title=None
+            ),
+            color=alt.condition(
+                alt.datum["Contribution (%p)"] >= 0,
+                alt.value("#4D9D98"),
+                alt.value("#E57373")
+            ),
+            tooltip=[
+                "ETF:N",
+                alt.Tooltip("Contribution (%p):Q", format=".2f")
+            ]
+        ).properties(height=260)
+
+        st.altair_chart(
+            contribution_chart,
+            width="stretch"
+        )
+
+
+
+        # 정확한 손익 기여도 합계 검증
+        contribution_difference = (
+            contribution_total - crash_portfolio * 100
+        )
+
+        check_col1, check_col2 = st.columns(2)
+
+        check_col1.metric(
+            "Total Asset Contribution",
+            f"{contribution_total:.2f}%"
+        )
+
+        check_col2.metric(
+            "Portfolio Crash Return",
+            f"{crash_portfolio * 100:.2f}%"
+        )
+
+        if abs(contribution_difference) < 1e-8:
+            st.success("Asset contributions reconcile with portfolio return.")
+        else:
+            st.warning(
+                f"Contribution difference: {contribution_difference:.6f}%p"
+            )
+
+        st.divider()
+        st.header("Tariff Shock — VaR Dynamics")
+        st.caption("Comparison of pre-shock, shock, and post-shock VaR model behavior.")
+
+        # STEP 7-11: Tariff Shock VaR Response Analysis
+
+        # 날짜 인덱스 통일
+        tariff_var_df = model_backtest_df.copy()
+        tariff_var_df.index = pd.to_datetime(tariff_var_df.index)
+
+        # 분석 구간 설정
+        tariff_periods = {
+            "Pre-Shock": ("2025-03-24", "2025-04-02"),
+            "Shock & Rebound": ("2025-04-03", "2025-04-09"),
+            "Post-Shock": ("2025-04-10", "2025-04-30")
+        }
+
+        tariff_results = []
+
+        for period_name, (start, end) in tariff_periods.items():
+            period_data = tariff_var_df.loc[start:end]
+
+            tariff_results.append({
+                "Period": period_name,
+                "Trading Days": len(period_data),
+                "Historical VaR (%)": (
+                    period_data["Historical VaR"].mean() * 100
+                ),
+                "EWMA VaR (%)": (
+                    period_data["EWMA VaR"].mean() * 100
+                ),
+                "Historical Exceptions": int(
+                    period_data["Historical Exception"].sum()
+                ),
+                "EWMA Exceptions": int(
+                    period_data["EWMA Exception"].sum()
+                )
+            })
+
+        tariff_results_df = pd.DataFrame(tariff_results)
+
+        tariff_results_df["EWMA − Historical (%p)"] = (
+            tariff_results_df["EWMA VaR (%)"]
+            - tariff_results_df["Historical VaR (%)"]
+        )
+
+        st.subheader("Tariff Shock — VaR Model Response")
+
+        st.dataframe(
+            tariff_results_df.style.format({
+                "Historical VaR (%)": "{:.2f}%",
+                "EWMA VaR (%)": "{:.2f}%",
+                "EWMA − Historical (%p)": "{:+.2f}"
+            }),
+            hide_index=True,
+            width="stretch"
+        )
+
+        # STEP 7-12: VaR Response Magnitude
+
+        # 충격 전후 평균 VaR 추출
+        pre_shock = tariff_results_df.loc[
+            tariff_results_df["Period"] == "Pre-Shock"
+        ].iloc[0]
+
+        post_shock = tariff_results_df.loc[
+            tariff_results_df["Period"] == "Post-Shock"
+        ].iloc[0]
+
+        # 모델별 VaR 변화율
+        historical_var_change = (
+            post_shock["Historical VaR (%)"]
+            / pre_shock["Historical VaR (%)"] - 1
+        ) * 100
+
+        ewma_var_change = (
+            post_shock["EWMA VaR (%)"]
+            / pre_shock["EWMA VaR (%)"] - 1
+        ) * 100
 
 with tab_simulation:
     st.caption("Compare baseline and active allocations across risk and performance.")
@@ -2220,65 +2275,70 @@ with tab_simulation:
 # STEP 7-13: VaR Model Comparison — Key Findings
 
 with tab_stress:
-    st.divider()
-    st.header("VaR Model Comparison — Key Findings")
-
-    finding_col1, finding_col2 = st.columns(2)
-
-    finding_col1.metric(
-        "Historical VaR — Post-Shock Change",
-        f"{historical_var_change:+.2f}%"
-    )
-
-    finding_col2.metric(
-        "EWMA VaR — Post-Shock Change",
-        f"{ewma_var_change:+.2f}%"
-    )
-
-    st.subheader("Market Shock Sensitivity")
-
-    if ewma_var_change > historical_var_change:
-        st.write(
-            "EWMA VaR increased more sharply following "
-            "the tariff shock, reflecting greater sensitivity "
-            "to recent market volatility."
-        )
-    elif ewma_var_change < historical_var_change:
-        st.write(
-            "Historical VaR increased more sharply "
-            "following the tariff shock."
-        )
+    if not stress_available:
+        st.warning("Tariff scenario unavailable: complete event dates and VaR history are required.")
     else:
+        st.divider()
+        st.header("VaR Model Comparison — Key Findings")
+
+        finding_col1, finding_col2 = st.columns(2)
+
+        finding_col1.metric(
+            "Historical VaR — Post-Shock Change",
+            f"{historical_var_change:+.2f}%"
+        )
+
+        finding_col2.metric(
+            "EWMA VaR — Post-Shock Change",
+            f"{ewma_var_change:+.2f}%"
+        )
+
+        st.subheader("Market Shock Sensitivity")
+
+        if ewma_var_change > historical_var_change:
+            st.write(
+                "EWMA VaR increased more sharply following "
+                "the tariff shock, reflecting greater sensitivity "
+                "to recent market volatility."
+            )
+        elif ewma_var_change < historical_var_change:
+            st.write(
+                "Historical VaR increased more sharply "
+                "following the tariff shock."
+            )
+        else:
+            st.write(
+                "Both models showed similar relative changes "
+                "in estimated risk."
+            )
+
+        st.subheader("Backtesting Findings")
+
         st.write(
-            "Both models showed similar relative changes "
-            "in estimated risk."
+            f"Historical VaR exception rate: "
+            f"{historical_exception_rate:.2f}%"
         )
 
-    st.subheader("Backtesting Findings")
-
-    st.write(
-        f"Historical VaR exception rate: "
-        f"{historical_exception_rate:.2f}%"
-    )
-
-    st.write(
-        f"EWMA VaR exception rate: "
-        f"{ewma_exception_rate:.2f}%"
-    )
-
-    if historical_cc_p >= 0.05 and ewma_cc_p >= 0.05:
-        st.info(
-            "Neither model's conditional coverage hypothesis "
-            "was rejected at the 5% significance level."
-        )
-    else:
-        st.warning(
-            "At least one model's conditional coverage "
-            "hypothesis was rejected at the 5% significance level."
+        st.write(
+            f"EWMA VaR exception rate: "
+            f"{ewma_exception_rate:.2f}%"
         )
 
-    st.caption(
-        "A stronger response to market shocks or a higher "
-        "backtesting p-value does not by itself establish "
-        "superior forecasting performance."
-    )
+        if not (np.isfinite(historical_cc_p) and np.isfinite(ewma_cc_p)):
+            st.info("Conditional coverage is unavailable for at least one model.")
+        elif historical_cc_p >= 0.05 and ewma_cc_p >= 0.05:
+            st.info(
+                "Neither model's conditional coverage hypothesis "
+                "was rejected at the 5% significance level."
+            )
+        else:
+            st.warning(
+                "At least one model's conditional coverage "
+                "hypothesis was rejected at the 5% significance level."
+            )
+
+        st.caption(
+            "A stronger response to market shocks or a higher "
+            "backtesting p-value does not by itself establish "
+            "superior forecasting performance."
+        )
