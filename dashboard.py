@@ -3,6 +3,7 @@ import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
 import altair as alt
+import exchange_calendars as xcals
 
 from scipy.special import xlogy
 from scipy.stats import chi2, norm
@@ -97,20 +98,22 @@ default_weights = {
 if "active_weights" not in st.session_state:
     st.session_state.active_weights = default_weights.copy()
 
-# 기본 비중 복원
+# Each keyed slider has one source of initial values: Session State.
+for etf, default_weight in default_weights.items():
+    st.session_state.setdefault(f"weight_{etf}", round(default_weight * 100))
+
+# A button callback updates widget state before the next widget run.
 def reset_portfolio_weights():
     for etf, default_weight in default_weights.items():
-        st.session_state[f"weight_{etf}"] = int(default_weight * 100)
+        st.session_state[f"weight_{etf}"] = round(default_weight * 100)
+    st.session_state.active_weights = default_weights.copy()
 
 # 사이드바
 with st.sidebar:
     st.header("Portfolio Settings")
     st.write("Adjust ETF portfolio weights")
 
-    if st.button("Reset to Default", width="stretch"):
-        reset_portfolio_weights()
-        st.session_state.active_weights = default_weights.copy()
-        st.rerun()
+    st.button("Reset to Default", width="stretch", on_click=reset_portfolio_weights)
 
     selected_weights = {}
 
@@ -119,7 +122,6 @@ with st.sidebar:
             f"{etf} Weight (%)",
             min_value=0,
             max_value=100,
-            value=int(default_weight * 100),
             step=5,
             key=f"weight_{etf}"
         )
@@ -273,7 +275,7 @@ additional_quality_df = pd.DataFrame({
     "Result": [
         "Pass" if dates_sorted else "Review",
         "Pass" if numeric_columns else "Review",
-        extreme_returns
+        str(extreme_returns)
     ]
 })
 
@@ -297,6 +299,38 @@ price_valid = (
 
 if not price_valid:
     st.error("Invalid, unsorted or missing price data detected.")
+    st.stop()
+
+# Both CSVs can agree even when the same trading session is missing.
+# Compare the price index to the actual XNYS exchange schedule, including
+# market holidays and exceptional exchange closures.
+try:
+    nyse = xcals.get_calendar(
+        "XNYS", start=prices.index.min(), end=prices.index.max()
+    )
+    expected_sessions = nyse.sessions_in_range(
+        prices.index.min(), prices.index.max()
+    )
+except (ValueError, TypeError) as exc:
+    st.error(f"Cannot validate NYSE trading sessions: {exc}")
+    st.stop()
+
+expected_sessions = expected_sessions.tz_localize(None)
+missing_sessions = expected_sessions.difference(prices.index)
+unexpected_sessions = prices.index.difference(expected_sessions)
+if len(missing_sessions) or len(unexpected_sessions):
+    def dates_preview(dates):
+        return ", ".join(dates[:5].strftime("%Y-%m-%d")) + (
+            ", ..." if len(dates) > 5 else ""
+        )
+
+    st.error(
+        "NYSE trading-session coverage mismatch. "
+        f"Missing ({len(missing_sessions)}): {dates_preview(missing_sessions) or 'None'}; "
+        f"Non-session dates ({len(unexpected_sessions)}): "
+        f"{dates_preview(unexpected_sessions) or 'None'}. "
+        "Correct the source prices before running risk calculations."
+    )
     st.stop()
 
 recalculated_returns = prices.pct_change(fill_method=None)
