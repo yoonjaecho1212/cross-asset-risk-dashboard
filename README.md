@@ -2,19 +2,70 @@
 
 ### [🚀 Launch Interactive Dashboard](https://cross-asset-risk-dashboard-2zzjqzdvdjsincgbuoy5pt.streamlit.app/)
 
-![Cross-Asset Risk Dashboard Overview](assets/dashboard_overview.png)
+**크로스자산 ETF 포트폴리오 위험 측정 및 VaR 모델 검증 시스템**  
+**Python | Streamlit | Market Risk Analytics**  
+조윤제 개인 포트폴리오 · 과거 ETF 가격 기반 시장위험 분석
 
-**Python · Streamlit 기반 크로스자산 ETF 포트폴리오 위험 측정 및 VaR 모델 검증 대시보드**
+## 프로젝트 개요
 
 미국 주식, 장기국채, 금, 원유 선물, 미국 달러에 노출되는 6개 ETF로 포트폴리오를 구성하고, 자산배분 변화에 따른 시장위험과 하방손실, 역사적 시장 충격에 대한 반응, VaR 모델의 통계적 검증 결과를 분석하는 개인 프로젝트입니다.
 
-이 프로젝트는 위험지표를 단순히 계산하는 데 그치지 않고 **위험 측정 → 모델 검증 → 스트레스 테스트 → 포트폴리오 조정 효과 평가**라는 일관된 분석 흐름을 구현하는 데 목적이 있습니다.
+**위험 측정 → 모델 검증 → 스트레스 테스트 → 포트폴리오 조정 효과 평가**라는 일관된 분석 흐름을 구현하는 데 목적이 있습니다.
 
-> **분석 범위:** 과거 ETF 가격 데이터를 활용한 역사적 위험 분석 및 포트폴리오 시뮬레이션입니다. 실시간 위험 모니터링이나 투자 추천 서비스가 아니며, 표시된 결과는 분석 기간과 투자 비중에 따라 달라집니다.
+분석 범위는 과거 ETF 가격을 활용한 역사적 위험 분석 및 포트폴리오 시뮬레이션입니다. 실시간 위험 모니터링이나 투자 추천 서비스가 아닙니다.
 
----
+## 대시보드 체험
 
-## 1. 프로젝트 개요 (Project Overview)
+- **[웹 대시보드 바로가기](https://cross-asset-risk-dashboard-2zzjqzdvdjsincgbuoy5pt.streamlit.app/)** — Streamlit 배포 화면에서 ETF 비중을 조정하고 위험·성과 지표를 비교할 수 있습니다.
+
+### 주요 화면
+
+**Overview — 포트폴리오 위험 및 성과 현황**
+
+![Cross-Asset Risk Dashboard Overview](assets/dashboard_overview.png)
+
+기본 포트폴리오의 연율화 변동성 11.92%, Sharpe Ratio 0.63, MDD -19.12%, 1일 95% Historical VaR 1.16%, ES 1.69%를 확인할 수 있습니다.
+
+<details>
+<summary>Model Validation — VaR 모델 및 백테스팅</summary>
+
+![VaR Model Validation](assets/dashboard_model_validation.png)
+
+Rolling Historical VaR와 EWMA VaR의 초과손실 및 통계적 검증 결과를 비교합니다.
+
+</details>
+
+## 주요 분석 및 검증 결과
+
+| 항목 | 결과 |
+|---|---:|
+| 분석 ETF | 6개 |
+| 대시보드 분석 탭 | 5개 |
+| VaR 신뢰수준 | 95% / 99% |
+| Rolling VaR 추정 기간 | 250거래일 |
+| 95% VaR 백테스팅 관측치 | 모델별 1,004개 |
+| 95% VaR 초과손실 | 모델별 50회 |
+| 초과손실 비율 | 4.98% |
+| 기본 포트폴리오 연율화 변동성 | 11.92% |
+| 변경 포트폴리오 연율화 변동성 | 10.48% |
+
+위 수치는 기존 분석 데이터셋과 설정에 따른 결과이며, 투자 비중이나 데이터가 달라지면 결과도 달라집니다.
+
+## 주요 기능
+
+대시보드는 5개 분석 탭으로 구성됩니다.
+
+| 탭 | 주요 기능 |
+|---|---|
+| **Overview** | 포트폴리오 구성, 연율화 변동성, Sharpe Ratio, MDD, Historical VaR·ES, 누적수익률 및 SPY 비교 |
+| **Risk Analytics** | ETF별 변동성, 상관관계, 95%·99% VaR/ES, Euler Risk Contribution, 자산 비중 대비 위험기여도 |
+| **Model Validation** | 250거래일 Rolling Historical VaR, EWMA VaR, 초과손실 분석, Kupiec·Christoffersen 통계검정 |
+| **Stress Testing** | 2025년 4월 관세 충격기 손익 분석, ETF별 손익기여도, 충격 전후 VaR 모델 반응 |
+| **Simulation** | 포트폴리오 비중 변경에 따른 위험지표, 연율화 수익률 및 위험조정 성과 비교 |
+
+대시보드 상단의 **Data & Methodology** 메뉴에서는 데이터 기간, 계산 가정, 데이터 정합성 및 품질 검증 결과를 확인할 수 있습니다.
+
+## 분석 대상 및 기술 구성
 
 | 항목 | 내용 |
 |---|---|
@@ -48,27 +99,30 @@
 
 초기 비중은 **Baseline Portfolio**, 변경된 비중은 **Adjusted Portfolio**로 구분해 비교합니다.
 
----
+## 시스템 아키텍처
 
-## 2. 대시보드 구성 (Dashboard Features)
+```mermaid
+flowchart TD
+    A[ETF 조정가격 수집] --> B[가격 데이터 CSV]
+    B --> C[일별 수익률 계산]
+    C --> D[수익률 및 상관계수 CSV]
+    D --> E[포트폴리오 위험 측정]
+    D --> F[VaR 모델 검증]
+    D --> G[역사적 스트레스 테스트]
+    D --> H[포트폴리오 변경 시뮬레이션]
+    E --> I[Streamlit 대시보드]
+    F --> I
+    G --> I
+    H --> I
+    B --> J[데이터 품질 및 계산 정합성 검증]
+    D --> J
+```
 
-대시보드는 5개 분석 탭으로 구성됩니다.
+가격과 수익률 데이터를 기반으로 위험 측정, 모델 검증 및 시나리오 분석을 수행하며, Streamlit에서 결과를 탐색할 수 있습니다.
 
-| 탭 | 주요 기능 |
-|---|---|
-| **Overview** | 포트폴리오 구성, 연율화 변동성, Sharpe Ratio, MDD, Historical VaR·ES, 누적수익률 및 SPY 비교 |
-| **Risk Analytics** | ETF별 변동성, 상관관계, 95%·99% VaR/ES, Euler Risk Contribution, 자산 비중 대비 위험기여도 |
-| **Model Validation** | 250거래일 Rolling Historical VaR, EWMA VaR, 초과손실 분석, Kupiec·Christoffersen 통계검정 |
-| **Stress Testing** | 2025년 4월 관세 충격기 손익 분석, ETF별 손익기여도, 충격 전후 VaR 모델 반응 |
-| **Simulation** | 포트폴리오 비중 변경에 따른 위험지표, 연율화 수익률 및 위험조정 성과 비교 |
+## 위험 측정 방법론
 
-대시보드 상단의 **Data & Methodology** 메뉴에서는 데이터 기간, 계산 가정, 데이터 정합성 및 품질 검증 결과를 확인할 수 있습니다.
-
----
-
-## 3. 위험 측정 방법론 (Risk Methodology)
-
-### 3.1 포트폴리오 수익률
+### 포트폴리오 수익률
 
 포트폴리오는 매 거래일 목표 비중으로 리밸런싱한다고 가정합니다.
 
@@ -83,7 +137,7 @@ r_{p,t}=\sum_{i=1}^{n}w_i r_{i,t}
 
 이 계산은 **일별 고정 비중 리밸런싱 전략**을 나타내며, 최초 비중으로 매수한 후 계속 보유하는 Buy & Hold 전략과는 다릅니다.
 
-### 3.2 연율화 변동성 (Annualized Volatility)
+### 연율화 변동성 (Annualized Volatility)
 
 포트폴리오 수익률의 표본 표준편차를 252거래일 기준으로 연율화합니다.
 
@@ -93,7 +147,7 @@ r_{p,t}=\sum_{i=1}^{n}w_i r_{i,t}
 
 연율화 변동성은 일별 수익률의 독립성과 분산의 시간 비례 관계를 근사적으로 사용하는 지표입니다.
 
-### 3.3 Value at Risk (VaR)
+### Value at Risk (VaR)
 
 Historical VaR는 관측된 포트폴리오 일간 수익률의 하위 분위수를 이용합니다.
 
@@ -108,7 +162,7 @@ VaR_{\alpha}=-Q_{1-\alpha}(r_p)
 
 이는 **최대 손실액**을 의미하지 않습니다.
 
-### 3.4 Expected Shortfall (ES)
+### Expected Shortfall (ES)
 
 Expected Shortfall은 VaR 임계값 이하에 해당하는 수익률의 평균 손실로 추정합니다.
 
@@ -122,7 +176,7 @@ ES는 VaR가 직접 설명하지 못하는 꼬리 구간의 손실 규모를 추
 
 본 프로젝트에서는 관측 표본의 하위 분위수 이하 수익률을 평균하는 경험적 방식으로 계산합니다.
 
-### 3.5 Maximum Drawdown (MDD)
+### Maximum Drawdown (MDD)
 
 누적 자산가치가 이전 최고점에서 얼마나 하락했는지를 측정합니다.
 
@@ -137,7 +191,7 @@ MDD=\min_t DD_t
 - \(W_t\): t시점 누적 자산가치
 - \(DD_t\): t시점 낙폭
 
-### 3.6 Sharpe Ratio
+### Sharpe Ratio
 
 연율화 산술평균 수익률에서 가정한 연간 무위험수익률을 차감하고 연율화 변동성으로 나눕니다.
 
@@ -151,7 +205,7 @@ Sharpe=
 
 Sharpe Ratio에 사용하는 산술평균 연율화 수익률은 성과 비교표에 표시하는 **연율화 복리수익률(CAGR)**과 계산 방식이 다릅니다.
 
-### 3.7 Euler Risk Contribution
+### Euler Risk Contribution
 
 연율화 공분산 행렬을 이용해 포트폴리오 전체 변동성을 자산별로 분해합니다.
 
@@ -178,19 +232,15 @@ RC_i=w_i\frac{(\Sigma w)_i}{\sigma_p}
 
 개별 위험기여도는 자산 간 공분산 구조에 따라 음수가 될 수도 있습니다.
 
----
+## VaR 모델 및 백테스팅
 
-## 4. VaR 모델 및 백테스팅 (Model Validation)
-
-![VaR Model Validation](assets/dashboard_model_validation.png)
-
-### 4.1 Rolling Historical VaR
+### Rolling Historical VaR
 
 최근 **250거래일**의 포트폴리오 수익률을 이용해 5% 하위 분위수를 추정합니다.
 
 추정 시점의 미래 수익률이 포함되지 않도록 계산 결과를 1거래일 이동(`shift(1)`)해 다음 거래일의 손실과 비교합니다.
 
-### 4.2 EWMA Parametric VaR
+### EWMA Parametric VaR
 
 RiskMetrics 방식의 EWMA(Exponentially Weighted Moving Average) 변동성 추정 방식을 적용합니다.
 
@@ -216,7 +266,7 @@ VaR_{95\%,t}=z_{0.95}\sigma_t
 
 전일 수익률과 전일까지의 분산 정보만 사용해 다음 거래일의 조건부 변동성을 추정합니다.
 
-### 4.3 VaR 초과손실(Exception)
+### VaR 초과손실(Exception)
 
 실제 포트폴리오 손실이 예측된 VaR 수준보다 클 때 초과손실로 분류합니다.
 
@@ -230,7 +280,7 @@ I_t=
 
 95% VaR에서는 이론적으로 초과손실 비율이 약 5%일 것으로 기대합니다.
 
-### 4.4 통계적 모델 검증
+### 통계적 모델 검증
 
 | 검정 | 검증 목적 | 귀무가설 |
 |---|---|---|
@@ -240,7 +290,7 @@ I_t=
 
 유의수준은 5%를 사용합니다.
 
-### 4.5 기본 포트폴리오 백테스팅 결과
+### 기본 포트폴리오 백테스팅 결과
 
 | 지표 | Historical VaR | EWMA VaR |
 |---|---:|---:|
@@ -255,9 +305,7 @@ I_t=
 
 그러나 이는 모델의 정확성이나 미래 예측력이 입증되었다는 뜻은 아닙니다. 특히 p-value만으로 모델의 우열을 결정할 수 없으며, 변동성 변화에 대한 반응과 꼬리손실 예측 성능을 함께 고려해야 합니다.
 
----
-
-## 5. 역사적 스트레스 테스트 (Historical Stress Testing)
+## 역사적 스트레스 테스트
 
 2025년 4월 미국 관세 정책 발표 전후의 시장 급락 및 반등을 역사적 스트레스 시나리오로 선정했습니다.
 
@@ -289,9 +337,7 @@ ETF별 손익기여도는 매일의 포트폴리오 자산가치를 반영해 �
 
 **해석상 주의:** 역사적 충격 분석은 특정 기간에 발생한 손익을 설명하는 것이며, 향후 동일한 충격이 발생했을 때 같은 손실 감소 효과가 나타난다는 보장은 없습니다.
 
----
-
-## 6. 포트폴리오 변경 시뮬레이션 (Portfolio Simulation)
+## 포트폴리오 변경 시뮬레이션
 
 ### 비교 비중
 
@@ -350,9 +396,7 @@ Historical VaR는 과거 관측치의 이동창을 사용하고, EWMA VaR는 최
 
 이는 계산 과정의 내부 일관성을 확인하는 결과이며, 외부 가격 데이터의 정확성이나 모델의 미래 예측력을 보장하는 것은 아닙니다.
 
----
-
-## 7. 데이터 수집 및 품질 검증 (Data Quality)
+## 데이터 수집 및 검증
 
 ### 데이터 수집
 
@@ -392,9 +436,7 @@ r_{i,t}=\frac{P_{i,t}}{P_{i,t-1}}-1
 
 **검증 범위:** 가격과 수익률 파일 사이의 정합성을 확인하며, 시세 제공자의 원천 가격을 외부 독립 데이터와 직접 대조하는 검증과는 구분합니다.
 
----
-
-## 8. 프로젝트 구조 및 실행 방법 (Getting Started)
+## 로컬 실행 방법 및 저장소 구조
 
 ### 프로젝트 구조
 
@@ -407,6 +449,8 @@ cross-asset-risk-dashboard/
 ├── etf_prices.csv
 ├── etf_returns.csv
 ├── etf_correlation.csv
+├── assets/
+├── test_risk_audit.py
 ├── requirements.txt
 ├── README.md
 ├── cumulative_returns.png
@@ -417,7 +461,7 @@ cross-asset-risk-dashboard/
 └── .gitignore
 ```
 
-로컬 가상환경 `.venv/`와 백업·테스트 파일은 Git 추적 대상에서 제외합니다.
+로컬 가상환경 `.venv/`와 백업 파일은 공개 대상에서 제외합니다. 회귀 테스트 파일 `test_risk_audit.py`는 저장소에 포함되어 있습니다.
 
 ### 설치 및 실행
 
@@ -427,8 +471,6 @@ cross-asset-risk-dashboard/
 git clone https://github.com/yoonjaecho1212/cross-asset-risk-dashboard.git
 cd cross-asset-risk-dashboard
 ```
-
-현재 저장소는 비공개이므로 접근 권한이 있는 GitHub 계정으로 인증해야 합니다.
 
 **2. 가상환경 생성 및 활성화**
 
@@ -472,9 +514,7 @@ python calculate_returns.py
 
 **주의:** 데이터 재생성 스크립트는 기존 CSV를 덮어쓸 수 있습니다. 재현성을 유지하려면 기존 분석 데이터셋을 별도로 보존한 뒤 실행해야 합니다.
 
----
-
-## 9. 분석 가정 및 한계 (Limitations)
+## 주요 가정 및 한계
 
 **1. 과거 데이터 기반 분석**
 
@@ -510,9 +550,7 @@ Kupiec 및 Christoffersen 검정에서 귀무가설이 기각되지 않았다는
 
 가격 데이터 제공자의 이용약관 및 데이터 재배포 조건을 확인해야 합니다. 공개 배포 시에는 원본 CSV 제공 방식과 라이선스 문제를 별도로 검토해야 합니다.
 
----
-
-## 10. 프로젝트 의의 (Project Significance)
+## 프로젝트 의의
 
 본 프로젝트는 증권사 시장위험 및 리스크관리 업무와 연관된 분석 절차를 Python과 Streamlit으로 구현한 개인 취업 포트폴리오입니다.
 
@@ -527,6 +565,9 @@ Kupiec 및 Christoffersen 검정에서 귀무가설이 기각되지 않았다는
 
 핵심 목표는 **위험지표를 계산하는 기술뿐 아니라, 계산 결과가 무엇을 의미하고 어떤 한계를 갖는지 설명할 수 있는 분석 역량**을 보여주는 것입니다.
 
----
+
+## 개발자
+
+조윤제 (Yoonjae Cho) — 금융 리스크관리 개인 포트폴리오.
 
 *본 프로젝트는 학습 및 취업 포트폴리오 시연을 위한 자료이며, 투자 권유를 목적으로 하지 않습니다.*
