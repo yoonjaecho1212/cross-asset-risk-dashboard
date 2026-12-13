@@ -13,6 +13,7 @@ import tempfile
 import unittest
 import numpy as np
 import pandas as pd
+import exchange_calendars as xcals
 
 ROOT = Path(__file__).resolve().parent
 SOURCE = Path(os.environ.get('AUDIT_DASHBOARD', ROOT / 'dashboard.py'))
@@ -40,7 +41,7 @@ class UI:
     def stop(self): raise Stopped()
 
 def env():
-    return dict(pd=pd,np=np,xlogy=xlogy,chi2=chi2,norm=norm,st=UI())
+    return dict(pd=pd,np=np,xlogy=xlogy,chi2=chi2,norm=norm,st=UI(),xcals=xcals)
 
 def execute(nodes, ns):
     exec(compile(ast.Module(body=nodes,type_ignores=[]),str(SOURCE),'exec'),ns)
@@ -142,6 +143,30 @@ class RiskAudit(unittest.TestCase):
 
     def test_date_coverage_rejected(self):
         with self.assertRaises(Stopped):price_validation(self.p.iloc[1:],self.r)
+
+    def test_missing_nyse_session_rejected_even_when_csvs_agree(self):
+        missing_day = pd.Timestamp("2024-01-03")
+        self.assertIn(missing_day, self.p.index)
+        self.assertIn(missing_day, self.r.index)
+        p = self.p.drop(missing_day)
+        r = p.pct_change(fill_method=None).iloc[1:]
+        self.assertTrue(r.index.equals(p.index[1:]))
+        with self.assertRaises(Stopped):
+            price_validation(p, r)
+
+    def test_nyse_holiday_is_not_treated_as_missing_session(self):
+        self.assertNotIn(pd.Timestamp("2024-01-01"), self.p.index)
+        price_validation(self.p, self.r)
+
+    def test_slider_defaults_have_single_state_source(self):
+        source = SOURCE.read_text()
+        self.assertIn('st.session_state.setdefault(f"weight_{etf}"', source)
+        self.assertIn('on_click=reset_portfolio_weights', source)
+        self.assertNotIn('value=int(default_weight * 100)', source)
+
+    def test_quality_table_result_values_are_strings(self):
+        source = SOURCE.read_text()
+        self.assertIn('str(extreme_returns)', source)
 
     def test_negative_prices_rejected_even_if_returns_match(self):
         with self.assertRaises(Stopped):price_validation(-self.p,self.r)

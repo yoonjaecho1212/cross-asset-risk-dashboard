@@ -6,3 +6,4 @@ matplotlib==3.11.2
 altair==6.3.0
 scipy==1.18.1
 yfinance==1.8.0
+exchange_calendars==4.13.4
